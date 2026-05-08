@@ -500,6 +500,24 @@ pub struct AnnotatedTextEdit {
     pub annotation_id: ChangeAnnotationIdentifier,
 }
 
+/// An interactive text edit.
+///
+/// @since 3.18.0
+#[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg(feature = "proposed")]
+pub struct SnippetTextEdit {
+    /// The range of the text document to be manipulated.
+    pub range: Range,
+
+    /// The snippet to be inserted.
+    pub snippet: String,
+
+    /// The actual identifier of the snippet edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotation_id: Option<ChangeAnnotationIdentifier>,
+}
+
 /// Describes textual changes on a single text document. The text document is referred to as a
 /// `OptionalVersionedTextDocumentIdentifier` to allow clients to check the text document version before an
 /// edit is applied. A `TextDocumentEdit` describes all changes on a version Si and after they are
@@ -515,7 +533,13 @@ pub struct TextDocumentEdit {
     ///
     /// @since 3.16.0 - support for `AnnotatedTextEdit`. This is guarded by the
     /// client capability `workspace.workspaceEdit.changeAnnotationSupport`
+    ///
+    /// @since 3.18.0 - support for `SnippetTextEdit`. This is guarded by the
+    /// client capability `workspace.workspaceEdit.snippetEditSupport`
+    #[cfg(not(feature = "proposed"))]
     pub edits: Vec<OneOf<TextEdit, AnnotatedTextEdit>>,
+    #[cfg(feature = "proposed")]
+    pub edits: Vec<OneOf3<TextEdit, AnnotatedTextEdit, SnippetTextEdit>>,
 }
 
 /// Additional information that describes document changes.
@@ -1047,6 +1071,13 @@ pub struct WorkspaceEditClientCapabilities {
     /// @since 3.16.0
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change_annotation_support: Option<ChangeAnnotationWorkspaceEditClientCapabilities>,
+
+    /// Whether the client supports snippets as text edits.
+    ///
+    /// @since 3.18.0
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg(feature = "proposed")]
+    pub snippet_edit_support: Option<bool>,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize, Serialize, Copy, Clone)]
@@ -1678,6 +1709,15 @@ pub struct TextDocumentSyncOptions {
 pub enum OneOf<A, B> {
     Left(A),
     Right(B),
+}
+
+#[cfg(feature = "proposed")]
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum OneOf3<A, B, C> {
+    Left(A),
+    Middle(B),
+    Right(C),
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
@@ -2688,6 +2728,37 @@ mod tests {
                 ..Default::default()
             },
             r#"{"changes":{"file://test":[]}}"#,
+        );
+    }
+
+    #[cfg(feature = "proposed")]
+    #[test]
+    fn snippet_text_edit_workspace_edit() {
+        test_serialization(
+            &TextDocumentEdit {
+                text_document: OptionalVersionedTextDocumentIdentifier {
+                    uri: "file:///test.ftl".parse().unwrap(),
+                    version: Some(1),
+                },
+                edits: vec![OneOf3::Right(SnippetTextEdit {
+                    range: Range::new(Position::new(1, 2), Position::new(1, 2)),
+                    snippet: "${1:name} $0".to_string(),
+                    annotation_id: None,
+                })],
+            },
+            r#"{"textDocument":{"uri":"file:///test.ftl","version":1},"edits":[{"range":{"start":{"line":1,"character":2},"end":{"line":1,"character":2}},"snippet":"${1:name} $0"}]}"#,
+        );
+    }
+
+    #[cfg(feature = "proposed")]
+    #[test]
+    fn workspace_edit_client_capabilities_include_snippet_support() {
+        test_serialization(
+            &WorkspaceEditClientCapabilities {
+                snippet_edit_support: Some(true),
+                ..WorkspaceEditClientCapabilities::default()
+            },
+            r#"{"snippetEditSupport":true}"#,
         );
     }
 
